@@ -58,6 +58,7 @@ def place_detail(request, pk):
     is_already_rated = request.user.is_authenticated and place.reviews.filter(user=request.user).exists()
     return render(request, "places/place_detail.html", {
         "place": place,
+        "gallery_images": place.gallery_images.all(),
         "is_already_rated": is_already_rated,
         "total_ratings_count": place.reviews.count(),
         "is_in_wishlist": request.user.is_authenticated and place.saved_by.filter(id=request.user.id).exists(),
@@ -99,7 +100,6 @@ def edit_place(request, pk):
         form = PlaceForm(request.POST, request.FILES, instance=place)
         if form.is_valid():
             edited_place = form.save(commit=False)
-            edited_place.is_approved = False
             edited_place.save()
             for img in request.FILES.getlist('gallery_images'):
                 PlaceImage.objects.create(place=edited_place, image=img)

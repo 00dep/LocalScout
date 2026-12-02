@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.contrib.auth.models import User
 from PIL import Image
 from .constants import NADIA_LOCATION_FILTERS
-from .forms import UserRegistrationForm
+from .forms import MAX_IMAGE_SIZE_BYTES, MAX_PLACE_PHOTOS, UserRegistrationForm
 from .models import Place, Category, MenuItem, PlaceImage, Review, UserProfile
 
 class LocalScoutTestSuite(TestCase):
@@ -43,6 +43,22 @@ class LocalScoutTestSuite(TestCase):
                 'password': 'testpassword123',
                 'accept_terms': 'on',
             })
+
+    def make_uploaded_image(self, name='photo.png', oversized=False):
+        image_buffer = BytesIO()
+        if oversized:
+            Image.effect_noise((1800, 1800), 100).convert('RGB').save(
+                image_buffer,
+                format='JPEG',
+                quality=100,
+            )
+            name = 'large-photo.jpg'
+            content_type = 'image/jpeg'
+        else:
+            Image.new('RGB', (1, 1)).save(image_buffer, format='PNG')
+            content_type = 'image/png'
+        image_buffer.seek(0)
+        return SimpleUploadedFile(name, image_buffer.read(), content_type=content_type)
     
     def test_signup_page_load(self):
         response = self.client.get(reverse('signup'))
@@ -383,6 +399,212 @@ class LocalScoutTestSuite(TestCase):
         place = Place.objects.get(name='Gallery Cafe')
         self.assertEqual(place.gallery_images.count(), 1)
 
+    def test_place_detail_shows_uploaded_gallery_photos(self):
+        gallery_image = PlaceImage.objects.create(
+            place=self.place,
+            image='places/gallery/detail-photo.jpg',
+        )
+
+        response = self.client.get(
+            reverse('place_detail', kwargs={'pk': self.place.pk})
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Photo Gallery')
+        self.assertContains(response, gallery_image.image.url)
+        self.assertEqual(list(response.context['gallery_images']), [gallery_image])
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+    })
+    def test_place_accepts_thirty_photos_including_cover(self):
+        self.client.force_login(self.user)
+        data = {
+            'name': 'Thirty Photo Cafe',
+            'category': self.category.pk,
+            'description': 'A small cafe',
+            'address': 'Ranaghat',
+            'location': 'Ranaghat',
+            'opening_hours': '10 AM - 10 PM',
+            'phone': '',
+            'website': '',
+            'price_range': '$$',
+            'latitude': '',
+            'longitude': '',
+            'image': self.make_uploaded_image('cover.png'),
+            'gallery_images': [
+                self.make_uploaded_image('gallery-%s.png' % index)
+                for index in range(MAX_PLACE_PHOTOS - 1)
+            ],
+        }
+
+        response = self.client.post(reverse('add_place'), data)
+
+        self.assertRedirects(response, reverse('store_pending'))
+        place = Place.objects.get(name='Thirty Photo Cafe')
+        self.assertEqual(place.gallery_images.count() + 1, MAX_PLACE_PHOTOS)
+
+    def test_place_rejects_more_than_thirty_photos(self):
+        self.client.force_login(self.user)
+        data = {
+            'name': 'Too Many Photos Cafe',
+            'category': self.category.pk,
+            'description': 'A small cafe',
+            'address': 'Ranaghat',
+            'location': 'Ranaghat',
+            'opening_hours': '10 AM - 10 PM',
+            'phone': '',
+            'website': '',
+            'price_range': '$$',
+            'latitude': '',
+            'longitude': '',
+            'image': self.make_uploaded_image('cover.png'),
+            'gallery_images': [
+                self.make_uploaded_image('gallery-%s.png' % index)
+                for index in range(MAX_PLACE_PHOTOS)
+            ],
+        }
+
+        response = self.client.post(reverse('add_place'), data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'up to 30 photos total')
+        self.assertFalse(Place.objects.filter(name='Too Many Photos Cafe').exists())
+
+    def test_place_rejects_photo_over_two_megabytes(self):
+        oversized_image = self.make_uploaded_image(oversized=True)
+        self.assertGreater(oversized_image.size, MAX_IMAGE_SIZE_BYTES)
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('add_place'), {
+            'name': 'Large Photo Cafe',
+            'category': self.category.pk,
+            'description': 'A small cafe',
+            'address': 'Ranaghat',
+            'location': 'Ranaghat',
+            'opening_hours': '10 AM - 10 PM',
+            'phone': '',
+            'website': '',
+            'price_range': '$$',
+            'latitude': '',
+            'longitude': '',
+            'image': oversized_image,
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Each photo must be 2 MB or smaller.')
+        self.assertFalse(Place.objects.filter(name='Large Photo Cafe').exists())
+
+    def test_place_rejects_gallery_photo_over_two_megabytes(self):
+        oversized_image = self.make_uploaded_image(oversized=True)
+        self.assertGreater(oversized_image.size, MAX_IMAGE_SIZE_BYTES)
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('add_place'), {
+            'name': 'Large Gallery Photo Cafe',
+            'category': self.category.pk,
+            'description': 'A small cafe',
+            'address': 'Ranaghat',
+            'location': 'Ranaghat',
+            'opening_hours': '10 AM - 10 PM',
+            'phone': '',
+            'website': '',
+            'price_range': '$$',
+            'latitude': '',
+            'longitude': '',
+            'gallery_images': [oversized_image],
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Each photo must be 2 MB or smaller.')
+        self.assertFalse(Place.objects.filter(name='Large Gallery Photo Cafe').exists())
+
+    def test_edit_place_cannot_exceed_thirty_photos(self):
+        self.client.force_login(self.user)
+        self.place.image = 'places/cover.png'
+        self.place.save(update_fields=['image'])
+        PlaceImage.objects.bulk_create([
+            PlaceImage(place=self.place, image='places/gallery/existing-%s.png' % index)
+            for index in range(MAX_PLACE_PHOTOS - 1)
+        ])
+
+        response = self.client.post(
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+            {
+                'name': self.place.name,
+                'category': self.category.pk,
+                'description': self.place.description,
+                'address': self.place.address,
+                'location': self.place.location,
+                'opening_hours': self.place.opening_hours,
+                'phone': '',
+                'website': '',
+                'price_range': '$$',
+                'latitude': '',
+                'longitude': '',
+                'gallery_images': [self.make_uploaded_image()],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'up to 30 photos total')
+        self.assertEqual(self.place.gallery_images.count(), MAX_PLACE_PHOTOS - 1)
+
+    def test_owner_edit_keeps_approved_place_approved(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+            {
+                'name': 'Updated Test Cafe',
+                'category': self.category.pk,
+                'description': 'Updated description',
+                'address': 'Ranaghat Main Road',
+                'location': 'Ranaghat',
+                'opening_hours': '9 AM - 9 PM',
+                'phone': '',
+                'website': '',
+                'price_range': '$$',
+                'latitude': '',
+                'longitude': '',
+            },
+        )
+
+        self.assertRedirects(response, reverse('edit_place', kwargs={'pk': self.place.pk}))
+        self.place.refresh_from_db()
+        self.assertTrue(self.place.is_approved)
+        self.assertEqual(
+            self.client.get(reverse('place_detail', kwargs={'pk': self.place.pk})).status_code,
+            200,
+        )
+
+    def test_owner_edit_does_not_approve_pending_place(self):
+        self.place.is_approved = False
+        self.place.save(update_fields=['is_approved'])
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+            {
+                'name': 'Updated Pending Cafe',
+                'category': self.category.pk,
+                'description': 'Updated description',
+                'address': 'Ranaghat Main Road',
+                'location': 'Ranaghat',
+                'opening_hours': '9 AM - 9 PM',
+                'phone': '',
+                'website': '',
+                'price_range': '$$',
+                'latitude': '',
+                'longitude': '',
+            },
+        )
+
+        self.assertRedirects(response, reverse('edit_place', kwargs={'pk': self.place.pk}))
+        self.place.refresh_from_db()
+        self.assertFalse(self.place.is_approved)
+
     def test_delete_place_confirmation_page_loads_and_post_deletes(self):
         self.client.force_login(self.user)
         url = reverse('delete_place', kwargs={'pk': self.place.pk})
@@ -435,6 +657,15 @@ class LocalScoutTestSuite(TestCase):
         )
         self.client.force_login(self.user)
 
+        edit_response = self.client.get(
+            reverse('edit_place', kwargs={'pk': self.place.pk})
+        )
+        self.assertContains(edit_response, 'Your Gallery Photos')
+        self.assertContains(
+            edit_response,
+            reverse('delete_gallery_image', kwargs={'image_id': gallery_image.pk}),
+        )
+
         menu_response = self.client.post(
             reverse('delete_menu_item', kwargs={'item_id': menu_item.pk})
         )
@@ -445,6 +676,31 @@ class LocalScoutTestSuite(TestCase):
         self.assertRedirects(menu_response, reverse('edit_place', kwargs={'pk': self.place.pk}))
         self.assertRedirects(gallery_response, reverse('edit_place', kwargs={'pk': self.place.pk}))
         self.assertFalse(MenuItem.objects.filter(pk=menu_item.pk).exists())
+        self.assertFalse(PlaceImage.objects.filter(pk=gallery_image.pk).exists())
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+    })
+    def test_owner_gallery_delete_removes_photo_from_storage(self):
+        gallery_image = PlaceImage.objects.create(
+            place=self.place,
+            image=self.make_uploaded_image(),
+        )
+        storage = gallery_image.image.storage
+        image_name = gallery_image.image.name
+        self.assertTrue(storage.exists(image_name))
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse('delete_gallery_image', kwargs={'image_id': gallery_image.pk})
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+        )
+        self.assertFalse(storage.exists(image_name))
         self.assertFalse(PlaceImage.objects.filter(pk=gallery_image.pk).exists())
 
     def test_login_is_locked_after_repeated_invalid_passwords(self):

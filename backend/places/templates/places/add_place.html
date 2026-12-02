@@ -114,7 +114,7 @@
             </div>
 
             <div class="space-y-1.5 min-w-0">
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Main Cover Image <span class="text-orange-500">*</span></label>
+                <label for="{{ form.image.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Main Cover Image <span class="text-orange-500">*</span></label>
                 {{ form.image }}
                 {% if form.image.errors %}
                     <p class="text-rose-500 text-[11px] mt-1">{{ form.image.errors.0 }}</p>
@@ -131,11 +131,14 @@
 
             <!-- Multiple Gallery Images Upload Field -->
             <div class="space-y-1.5 min-w-0">
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Additional Gallery Images (Multiple)</label>
+                <label for="{{ form.gallery_images.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Additional Gallery Images</label>
                 <div class="mt-1">
-                    <input type="file" name="gallery_images" multiple class="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-orange-50 file:text-orange-600 hover:file:bg-orange-100">
+                    {{ form.gallery_images }}
+                    {% if form.gallery_images.errors %}
+                        <p class="text-rose-500 text-[11px] mt-1">{{ form.gallery_images.errors.0 }}</p>
+                    {% endif %}
                 </div>
-                <p class="text-[11px] text-slate-400">You can select multiple photos at once for the gallery.</p>
+                <p class="text-[11px] text-slate-400">Up to 30 photos per place, including the cover image. Each photo must be 2 MB or smaller.</p>
             </div>
 
             <!-- Responsive Stacked / Full-Width Buttons for Mobile -->

@@ -1,7 +1,35 @@
 from django import forms
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import UploadedFile
 from .models import MenuItem, Place
+
+MAX_IMAGE_SIZE_BYTES = 2 * 1024 * 1024
+MAX_PLACE_PHOTOS = 30
+
+
+class MultipleImageInput(forms.FileInput):
+    allow_multiple_selected = True
+
+
+class MultipleImageField(forms.ImageField):
+    widget = MultipleImageInput
+
+    def clean(self, data, initial=None):
+        if isinstance(data, (list, tuple)):
+            if not data:
+                return []
+            cleaned_files = [
+                forms.ImageField.clean(self, uploaded_file)
+                for uploaded_file in data
+            ]
+        else:
+            cleaned_file = forms.ImageField.clean(self, data, initial)
+            cleaned_files = [cleaned_file] if cleaned_file else []
+
+        if any(uploaded_file.size > MAX_IMAGE_SIZE_BYTES for uploaded_file in cleaned_files):
+            raise forms.ValidationError("Each photo must be 2 MB or smaller.")
+        return cleaned_files
 
 
 class UserRegistrationForm(forms.ModelForm):
@@ -36,6 +64,11 @@ class UserRegistrationForm(forms.ModelForm):
 
 
 class PlaceForm(forms.ModelForm):
+    gallery_images = MultipleImageField(
+        required=False,
+        widget=MultipleImageInput(attrs={'accept': 'image/*'}),
+    )
+
     class Meta:
         model = Place
         fields = [
@@ -64,7 +97,43 @@ class PlaceForm(forms.ModelForm):
             'price_range': forms.Select(attrs={'class': 'form-input'}),
             'latitude': forms.NumberInput(attrs={'class': 'form-input', 'placeholder': 'e.g. 23.8103'}),
             'longitude': forms.NumberInput(attrs={'class': 'form-input', 'placeholder': 'e.g. 90.4125'}),
+            'image': forms.ClearableFileInput(attrs={'accept': 'image/*'}),
         }
+
+    def clean_image(self):
+        image = self.cleaned_data.get('image')
+        if isinstance(image, UploadedFile) and image.size > MAX_IMAGE_SIZE_BYTES:
+            raise forms.ValidationError("Each photo must be 2 MB or smaller.")
+        return image
+
+    def clean(self):
+        cleaned_data = super().clean()
+        gallery_images = cleaned_data.get('gallery_images', [])
+        current_gallery_count = (
+            self.instance.gallery_images.count()
+            if self.instance and self.instance.pk
+            else 0
+        )
+        cover_image = cleaned_data.get('image')
+        if cover_image is False:
+            has_cover_image = False
+        elif cover_image:
+            has_cover_image = True
+        else:
+            has_cover_image = bool(
+                self.instance and self.instance.pk and self.instance.image
+            )
+
+        total_photo_count = (
+            current_gallery_count + len(gallery_images) + int(has_cover_image)
+        )
+        if gallery_images and total_photo_count > MAX_PLACE_PHOTOS:
+            self.add_error(
+                'gallery_images',
+                f'A place can have up to {MAX_PLACE_PHOTOS} photos total, including its cover. '
+                f'This place already has {current_gallery_count + int(has_cover_image)}.',
+            )
+        return cleaned_data
 
 
 class MenuItemForm(forms.ModelForm):

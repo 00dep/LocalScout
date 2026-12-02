@@ -243,7 +243,7 @@ def add_place(request):
             place.is_approved = False
             with transaction.atomic():
                 place.save()
-                for image in request.FILES.getlist('gallery_images'):
+                for image in form.cleaned_data['gallery_images']:
                     PlaceImage.objects.create(place=place, image=image)
             return redirect('store_pending')
     else:
@@ -425,6 +425,7 @@ def place_detail(request, pk):
 
     return render(request, "places/place_detail.html", {
         "place": place,
+        "gallery_images": place.gallery_images.all(),
         "is_already_rated": is_already_rated,
         "total_ratings_count": total_ratings_count,
         "is_in_wishlist": (
@@ -503,11 +504,9 @@ def edit_place(request, pk):
         form = PlaceForm(request.POST, request.FILES, instance=place)
         if form.is_valid():
             edited_place = form.save(commit=False)
-            edited_place.is_approved = False
             edited_place.save()
 
-            images = request.FILES.getlist('gallery_images')
-            for img in images:
+            for img in form.cleaned_data['gallery_images']:
                 PlaceImage.objects.create(place=edited_place, image=img)
 
             messages.success(request, "Store updated successfully! Gallery images added.")
@@ -586,6 +585,7 @@ def delete_menu_item(request, item_id):
 def delete_gallery_image(request, image_id):
     img = get_object_or_404(PlaceImage, id=image_id, place__owner=request.user)
     place_pk = img.place.pk
+    img.image.delete(save=False)
     img.delete()
     messages.success(request, "Gallery image removed!")
     return redirect('edit_place', pk=place_pk)

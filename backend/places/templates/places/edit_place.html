@@ -89,11 +89,14 @@
 
             <!-- Multiple Gallery Images Upload Field -->
             <div class="space-y-1.5">
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Add More Gallery Images (Multiple)</label>
+                <label for="{{ form.gallery_images.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Add More Gallery Images</label>
                 <div class="mt-1">
-                    <input type="file" name="gallery_images" multiple class="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-orange-50 file:text-orange-600 hover:file:bg-orange-100">
+                    {{ form.gallery_images }}
+                    {% if form.gallery_images.errors %}
+                        <p class="text-rose-500 text-[11px] mt-1">{{ form.gallery_images.errors.0 }}</p>
+                    {% endif %}
                 </div>
-                <p class="text-[11px] text-slate-400">Select multiple photos to append to your existing gallery.</p>
+                <p class="text-[11px] text-slate-400">Up to 30 photos per place, including the cover image and existing gallery photos. Each photo must be 2 MB or smaller.</p>
             </div>
 
             <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
@@ -106,6 +109,31 @@
             </div>
         </form>
     </div>
+
+    {% if place.gallery_images.exists %}
+    <section class="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm mb-10 space-y-5">
+        <div>
+            <h2 class="text-xl font-black text-slate-900">Your Gallery Photos</h2>
+            <p class="mt-1 text-xs text-slate-500">Remove photos individually. Your cover image is managed separately above.</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+            {% for gallery_image in place.gallery_images.all %}
+            <article class="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                <img src="{{ gallery_image.image.url }}" alt="Gallery photo {{ forloop.counter }} for {{ place.name }}" loading="lazy" decoding="async" class="h-32 w-full object-cover">
+                <div class="flex items-center justify-between gap-2 p-3">
+                    <span class="text-[11px] font-semibold text-slate-600">Photo {{ forloop.counter }}</span>
+                    <form method="post" action="{% url 'delete_gallery_image' gallery_image.pk %}">
+                        {% csrf_token %}
+                        <button type="submit" class="rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400" aria-label="Delete photo {{ forloop.counter }}">
+                            Delete
+                        </button>
+                    </form>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
 
     <section id="menu-management" data-menu-management {% if not place.supports_menu %}hidden{% endif %} class="bg-white rounded-3xl border border-slate-200 p-6 sm:p-10 shadow-sm mb-10 space-y-8">
         <div>
