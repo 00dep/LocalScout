@@ -452,6 +452,7 @@ class LocalScoutTestSuite(TestCase):
             reverse('edit_place', kwargs={'pk': self.place.pk})
         )
         self.assertContains(edit_page, 'Replace Cover Photo')
+        self.assertContains(edit_page, 'Remove current cover photo')
         self.assertContains(edit_page, self.place.image.url)
 
         response = self.client.post(
@@ -480,6 +481,46 @@ class LocalScoutTestSuite(TestCase):
         self.assertNotEqual(self.place.image.name, old_image_name)
         self.assertFalse(storage.exists(old_image_name))
         self.assertTrue(storage.exists(self.place.image.name))
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+    })
+    def test_owner_can_clear_cover_photo_before_uploading_another(self):
+        self.place.image.save(
+            'cover-to-remove.png',
+            self.make_uploaded_image('cover-to-remove.png'),
+            save=True,
+        )
+        storage = self.place.image.storage
+        old_image_name = self.place.image.name
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+            {
+                'name': self.place.name,
+                'category': self.category.pk,
+                'description': 'Updated cafe description',
+                'address': self.place.address,
+                'location': self.place.location,
+                'opening_hours': self.place.opening_hours,
+                'phone': '',
+                'website': '',
+                'price_range': '$$',
+                'latitude': '',
+                'longitude': '',
+                'clear_cover': 'on',
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+        )
+        self.place.refresh_from_db()
+        self.assertFalse(self.place.image)
+        self.assertFalse(storage.exists(old_image_name))
 
     @override_settings(STORAGES={
         'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},

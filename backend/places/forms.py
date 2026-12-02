@@ -111,6 +111,7 @@ class UserRegistrationForm(forms.ModelForm):
 
 
 class PlaceForm(forms.ModelForm):
+    clear_cover = forms.BooleanField(required=False)
     gallery_images = MultipleImageField(
         required=False,
         widget=MultipleImageInput(attrs={'accept': 'image/*'}),
@@ -144,7 +145,7 @@ class PlaceForm(forms.ModelForm):
             'price_range': forms.Select(attrs={'class': 'form-input'}),
             'latitude': forms.NumberInput(attrs={'class': 'form-input', 'placeholder': 'e.g. 23.8103'}),
             'longitude': forms.NumberInput(attrs={'class': 'form-input', 'placeholder': 'e.g. 90.4125'}),
-            'image': forms.ClearableFileInput(attrs={'accept': 'image/*'}),
+            'image': forms.FileInput(attrs={'accept': 'image/*'}),
         }
 
     def clean_image(self):
@@ -163,11 +164,11 @@ class PlaceForm(forms.ModelForm):
             if self.instance and self.instance.pk
             else 0
         )
-        cover_image = cleaned_data.get('image')
-        if cover_image is False:
-            has_cover_image = False
-        elif cover_image:
+        has_uploaded_cover = bool(self.files.get(self.add_prefix('image')))
+        if has_uploaded_cover:
             has_cover_image = True
+        elif cleaned_data.get('clear_cover'):
+            has_cover_image = False
         else:
             has_cover_image = bool(
                 self.instance and self.instance.pk and self.instance.image

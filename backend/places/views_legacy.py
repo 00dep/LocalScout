@@ -506,8 +506,11 @@ def edit_place(request, pk):
         form = PlaceForm(request.POST, request.FILES, instance=place)
         if form.is_valid():
             edited_place = form.save(commit=False)
+            if form.cleaned_data['clear_cover'] and not request.FILES.get('image'):
+                edited_place.image = None
             edited_place.save()
-            if old_cover_name and old_cover_name != edited_place.image.name:
+            new_cover_name = edited_place.image.name if edited_place.image else ''
+            if old_cover_name and old_cover_name != new_cover_name:
                 old_cover_storage.delete(old_cover_name)
 
             for img in form.cleaned_data['gallery_images']:
