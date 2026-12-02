@@ -1,11 +1,54 @@
+from io import BytesIO
+from pathlib import Path
+
 from django import forms
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import UploadedFile
+from PIL import Image, ImageOps
 from .models import MenuItem, Place
 
 MAX_IMAGE_SIZE_BYTES = 2 * 1024 * 1024
 MAX_PLACE_PHOTOS = 30
+
+
+def optimize_uploaded_image(uploaded_file):
+    original_size = uploaded_file.size
+    uploaded_file.seek(0)
+
+    with Image.open(uploaded_file) as source:
+        image_format = source.format
+        if getattr(source, 'n_frames', 1) != 1:
+            uploaded_file.seek(0)
+            return uploaded_file
+
+        image = ImageOps.exif_transpose(source)
+        output = BytesIO()
+        optimized_name = None
+
+        if image_format == 'PNG':
+            save_options = {'format': 'PNG', 'optimize': True}
+            for metadata_key in ('icc_profile', 'transparency'):
+                if metadata_key in source.info:
+                    save_options[metadata_key] = source.info[metadata_key]
+            image.save(output, **save_options)
+            optimized_name = Path(uploaded_file.name).with_suffix('.png').name
+        elif image_format == 'JPEG' and image.mode == 'RGB':
+            save_options = {'format': 'WEBP', 'lossless': True, 'method': 6}
+            if source.info.get('icc_profile'):
+                save_options['icc_profile'] = source.info['icc_profile']
+            image.save(output, **save_options)
+            optimized_name = Path(uploaded_file.name).with_suffix('.webp').name
+        else:
+            uploaded_file.seek(0)
+            return uploaded_file
+
+    optimized_content = output.getvalue()
+    uploaded_file.seek(0)
+    if len(optimized_content) >= original_size:
+        return uploaded_file
+    return ContentFile(optimized_content, name=optimized_name)
 
 
 class MultipleImageInput(forms.FileInput):
@@ -27,6 +70,10 @@ class MultipleImageField(forms.ImageField):
             cleaned_file = forms.ImageField.clean(self, data, initial)
             cleaned_files = [cleaned_file] if cleaned_file else []
 
+        cleaned_files = [
+            optimize_uploaded_image(uploaded_file)
+            for uploaded_file in cleaned_files
+        ]
         if any(uploaded_file.size > MAX_IMAGE_SIZE_BYTES for uploaded_file in cleaned_files):
             raise forms.ValidationError("Each photo must be 2 MB or smaller.")
         return cleaned_files
@@ -102,8 +149,10 @@ class PlaceForm(forms.ModelForm):
 
     def clean_image(self):
         image = self.cleaned_data.get('image')
-        if isinstance(image, UploadedFile) and image.size > MAX_IMAGE_SIZE_BYTES:
-            raise forms.ValidationError("Each photo must be 2 MB or smaller.")
+        if isinstance(image, UploadedFile):
+            image = optimize_uploaded_image(image)
+            if image.size > MAX_IMAGE_SIZE_BYTES:
+                raise forms.ValidationError("Each photo must be 2 MB or smaller.")
         return image
 
     def clean(self):

@@ -10,7 +10,12 @@ from django.urls import reverse
 from django.contrib.auth.models import User
 from PIL import Image
 from .constants import NADIA_LOCATION_FILTERS
-from .forms import MAX_IMAGE_SIZE_BYTES, MAX_PLACE_PHOTOS, UserRegistrationForm
+from .forms import (
+    MAX_IMAGE_SIZE_BYTES,
+    MAX_PLACE_PHOTOS,
+    UserRegistrationForm,
+    optimize_uploaded_image,
+)
 from .models import Place, Category, MenuItem, PlaceImage, Review, UserProfile
 
 class LocalScoutTestSuite(TestCase):
@@ -413,6 +418,68 @@ class LocalScoutTestSuite(TestCase):
         self.assertContains(response, 'Photo Gallery')
         self.assertContains(response, gallery_image.image.url)
         self.assertEqual(list(response.context['gallery_images']), [gallery_image])
+
+    def test_image_optimization_never_increases_size_or_changes_pixels(self):
+        uploaded_image = self.make_uploaded_image()
+        original_bytes = uploaded_image.read()
+        uploaded_image.seek(0)
+
+        optimized_image = optimize_uploaded_image(uploaded_image)
+
+        self.assertLessEqual(optimized_image.size, len(original_bytes))
+        with Image.open(BytesIO(original_bytes)) as original:
+            original_pixels = list(original.convert('RGBA').getdata())
+        with Image.open(optimized_image) as optimized:
+            optimized_pixels = list(optimized.convert('RGBA').getdata())
+        self.assertEqual(optimized_pixels, original_pixels)
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+    })
+    def test_owner_can_replace_cover_photo_and_old_file_is_removed(self):
+        self.place.image.save(
+            'old-cover.png',
+            self.make_uploaded_image('old-cover.png'),
+            save=True,
+        )
+        storage = self.place.image.storage
+        old_image_name = self.place.image.name
+        self.assertTrue(storage.exists(old_image_name))
+        self.client.force_login(self.user)
+
+        edit_page = self.client.get(
+            reverse('edit_place', kwargs={'pk': self.place.pk})
+        )
+        self.assertContains(edit_page, 'Replace Cover Photo')
+        self.assertContains(edit_page, self.place.image.url)
+
+        response = self.client.post(
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+            {
+                'name': self.place.name,
+                'category': self.category.pk,
+                'description': 'Updated cafe description',
+                'address': self.place.address,
+                'location': self.place.location,
+                'opening_hours': self.place.opening_hours,
+                'phone': '',
+                'website': '',
+                'price_range': '$$',
+                'latitude': '',
+                'longitude': '',
+                'image': self.make_uploaded_image('new-cover.png'),
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('edit_place', kwargs={'pk': self.place.pk}),
+        )
+        self.place.refresh_from_db()
+        self.assertNotEqual(self.place.image.name, old_image_name)
+        self.assertFalse(storage.exists(old_image_name))
+        self.assertTrue(storage.exists(self.place.image.name))
 
     @override_settings(STORAGES={
         'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},

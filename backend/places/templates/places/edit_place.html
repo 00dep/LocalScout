@@ -82,6 +82,21 @@
                 </div>
             </div>
 
+            <div class="space-y-2">
+                <label for="{{ form.image.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Replace Cover Photo</label>
+                {% if place.image %}
+                <img src="{{ place.image.url }}" alt="Current cover photo for {{ place.name }}" class="h-40 w-full max-w-sm rounded-2xl border border-slate-200 object-cover">
+                <p class="text-[11px] text-slate-500">Leave this empty to keep the current cover photo.</p>
+                {% else %}
+                <p class="text-[11px] text-slate-500">No cover photo is set yet.</p>
+                {% endif %}
+                {{ form.image }}
+                {% if form.image.errors %}
+                    <p class="text-rose-500 text-[11px] mt-1">{{ form.image.errors.0 }}</p>
+                {% endif %}
+                <p class="text-[11px] text-slate-400">Each photo must be 2 MB or smaller. Images are optimized without reducing their visual quality where possible.</p>
+            </div>
+
             <div class="space-y-1.5">
                 <label class="block text-xs font-bold text-slate-700 uppercase tracking-wide">Description <span class="text-orange-500">*</span></label>
                 {{ form.description }}

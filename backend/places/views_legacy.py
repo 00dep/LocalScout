@@ -501,10 +501,14 @@ def edit_place(request, pk):
     place = get_object_or_404(Place, pk=pk, owner=request.user)
     
     if request.method == 'POST':
+        old_cover_name = place.image.name if place.image else ''
+        old_cover_storage = place.image.storage
         form = PlaceForm(request.POST, request.FILES, instance=place)
         if form.is_valid():
             edited_place = form.save(commit=False)
             edited_place.save()
+            if old_cover_name and old_cover_name != edited_place.image.name:
+                old_cover_storage.delete(old_cover_name)
 
             for img in form.cleaned_data['gallery_images']:
                 PlaceImage.objects.create(place=edited_place, image=img)
