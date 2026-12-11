@@ -26,6 +26,7 @@ from .models import Place, Category, Review, UserProfile, PlaceImage, MenuItem
 from .constants import NADIA_LOCATION_FILTERS
 from .forms import MenuItemForm, UserRegistrationForm, PlaceForm
 from .services.otp_service import generate_otp
+from .services.otp_rate_limit import otp_send_rate_limited
 
 logger = logging.getLogger(__name__)
 OTP_MAX_ATTEMPTS = 5
@@ -76,6 +77,13 @@ def signup_view(request):
 
             if User.objects.filter(email=email).exists():
                 messages.error(request, "Email is already registered.")
+                return render(request, 'places/signup.html', {'form': form})
+
+            if otp_send_rate_limited(request, email):
+                messages.error(
+                    request,
+                    "Too many OTP requests. Please wait before trying again.",
+                )
                 return render(request, 'places/signup.html', {'form': form})
 
             otp = generate_otp()
@@ -283,7 +291,15 @@ def google_login_callback(request):
             settings.GOOGLE_CLIENT_ID
         )
 
-        email = idinfo["email"]
+        email = idinfo.get("email")
+        if (
+            not isinstance(email, str)
+            or not email.strip()
+            or idinfo.get("email_verified") is not True
+        ):
+            raise ValueError("Google account email is not verified")
+
+        email = email.strip()
         username = email.split("@")[0]
 
         user, created = User.objects.get_or_create(

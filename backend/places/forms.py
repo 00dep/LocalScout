@@ -62,11 +62,22 @@ class MultipleImageField(forms.ImageField):
         if isinstance(data, (list, tuple)):
             if not data:
                 return []
+            if any(
+                isinstance(uploaded_file, UploadedFile)
+                and uploaded_file.size > MAX_IMAGE_SIZE_BYTES
+                for uploaded_file in data
+            ):
+                raise forms.ValidationError("Each photo must be 2 MB or smaller.")
             cleaned_files = [
                 forms.ImageField.clean(self, uploaded_file)
                 for uploaded_file in data
             ]
         else:
+            if (
+                isinstance(data, UploadedFile)
+                and data.size > MAX_IMAGE_SIZE_BYTES
+            ):
+                raise forms.ValidationError("Each photo must be 2 MB or smaller.")
             cleaned_file = forms.ImageField.clean(self, data, initial)
             cleaned_files = [cleaned_file] if cleaned_file else []
 
@@ -151,9 +162,9 @@ class PlaceForm(forms.ModelForm):
     def clean_image(self):
         image = self.cleaned_data.get('image')
         if isinstance(image, UploadedFile):
-            image = optimize_uploaded_image(image)
             if image.size > MAX_IMAGE_SIZE_BYTES:
                 raise forms.ValidationError("Each photo must be 2 MB or smaller.")
+            image = optimize_uploaded_image(image)
         return image
 
     def clean(self):

@@ -2,13 +2,16 @@ import os
 from io import BytesIO
 from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.contrib.auth.models import User
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 from .constants import NADIA_LOCATION_FILTERS
 from .forms import (
     MAX_IMAGE_SIZE_BYTES,
@@ -21,7 +24,14 @@ from .models import Place, Category, MenuItem, PlaceImage, Review, UserProfile
 class LocalScoutTestSuite(TestCase):
     TEST_OTP = '123456'
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if settings.CACHES['default']['BACKEND'].endswith('DatabaseCache'):
+            call_command('createcachetable', verbosity=0)
+
     def setUp(self):
+        cache.clear()
         self.client = Client()
         
         self.user = User.objects.create_user(
@@ -49,6 +59,36 @@ class LocalScoutTestSuite(TestCase):
                 'accept_terms': 'on',
             })
 
+    @override_settings(RESEND_API_KEY='re_test')
+    @patch('places.views_legacy.resend.Emails.send')
+    def test_signup_limits_otp_sends_per_email(self, send_email):
+        for attempt in range(4):
+            response = self.signup_with_test_otp(
+                f'otp_email_user_{attempt}',
+                'otp-limited@example.com',
+            )
+            if attempt < 3:
+                self.assertRedirects(response, reverse('verify_otp'))
+            else:
+                self.assertContains(response, 'Too many OTP requests.')
+
+        self.assertEqual(send_email.call_count, 3)
+
+    @override_settings(RESEND_API_KEY='re_test')
+    @patch('places.views_legacy.resend.Emails.send')
+    def test_signup_limits_otp_sends_per_ip(self, send_email):
+        for attempt in range(11):
+            response = self.signup_with_test_otp(
+                f'otp_ip_user_{attempt}',
+                f'otp-ip-{attempt}@example.com',
+            )
+            if attempt < 10:
+                self.assertRedirects(response, reverse('verify_otp'))
+            else:
+                self.assertContains(response, 'Too many OTP requests.')
+
+        self.assertEqual(send_email.call_count, 10)
+
     def make_uploaded_image(self, name='photo.png', oversized=False):
         image_buffer = BytesIO()
         if oversized:
@@ -64,6 +104,21 @@ class LocalScoutTestSuite(TestCase):
             content_type = 'image/png'
         image_buffer.seek(0)
         return SimpleUploadedFile(name, image_buffer.read(), content_type=content_type)
+
+    def make_metadata_heavy_image(self):
+        image_buffer = BytesIO()
+        metadata = PngInfo()
+        metadata.add_text('padding', 'x' * (MAX_IMAGE_SIZE_BYTES + 100))
+        Image.new('RGB', (1, 1), color='white').save(
+            image_buffer,
+            format='PNG',
+            pnginfo=metadata,
+        )
+        return SimpleUploadedFile(
+            'metadata-heavy.png',
+            image_buffer.getvalue(),
+            content_type='image/png',
+        )
     
     def test_signup_page_load(self):
         response = self.client.get(reverse('signup'))
@@ -628,6 +683,58 @@ class LocalScoutTestSuite(TestCase):
         self.assertContains(response, 'Each photo must be 2 MB or smaller.')
         self.assertFalse(Place.objects.filter(name='Large Gallery Photo Cafe').exists())
 
+    def test_place_rejects_oversized_raw_cover_even_if_optimization_shrinks_it(self):
+        oversized_image = self.make_metadata_heavy_image()
+        self.assertGreater(oversized_image.size, MAX_IMAGE_SIZE_BYTES)
+        self.assertLessEqual(
+            optimize_uploaded_image(oversized_image).size,
+            MAX_IMAGE_SIZE_BYTES,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('add_place'), {
+            'name': 'Metadata Heavy Cover Cafe',
+            'category': self.category.pk,
+            'description': 'A small cafe',
+            'address': 'Ranaghat',
+            'location': 'Ranaghat',
+            'opening_hours': '10 AM - 10 PM',
+            'price_range': '$$',
+            'image': oversized_image,
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Each photo must be 2 MB or smaller.')
+        self.assertFalse(
+            Place.objects.filter(name='Metadata Heavy Cover Cafe').exists()
+        )
+
+    def test_place_rejects_oversized_raw_gallery_image_even_if_optimization_shrinks_it(self):
+        oversized_image = self.make_metadata_heavy_image()
+        self.assertGreater(oversized_image.size, MAX_IMAGE_SIZE_BYTES)
+        self.assertLessEqual(
+            optimize_uploaded_image(oversized_image).size,
+            MAX_IMAGE_SIZE_BYTES,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('add_place'), {
+            'name': 'Metadata Heavy Gallery Cafe',
+            'category': self.category.pk,
+            'description': 'A small cafe',
+            'address': 'Ranaghat',
+            'location': 'Ranaghat',
+            'opening_hours': '10 AM - 10 PM',
+            'price_range': '$$',
+            'gallery_images': [oversized_image],
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Each photo must be 2 MB or smaller.')
+        self.assertFalse(
+            Place.objects.filter(name='Metadata Heavy Gallery Cafe').exists()
+        )
+
     def test_edit_place_cannot_exceed_thirty_photos(self):
         self.client.force_login(self.user)
         self.place.image = 'places/cover.png'
@@ -927,6 +1034,7 @@ class LocalScoutTestSuite(TestCase):
     def test_google_login_works_with_multiple_authentication_backends(self, verify_token):
         verify_token.return_value = {
             'email': 'googleuser@example.com',
+            'email_verified': True,
             'given_name': 'Google',
             'family_name': 'User',
         }
@@ -942,6 +1050,24 @@ class LocalScoutTestSuite(TestCase):
             int(self.client.session['_auth_user_id']),
             User.objects.get(email='googleuser@example.com').pk,
         )
+
+    @patch('places.views_legacy.id_token.verify_oauth2_token')
+    def test_google_login_rejects_unverified_email_for_existing_account(self, verify_token):
+        self.user.email = 'existing@example.com'
+        self.user.save(update_fields=['email'])
+        verify_token.return_value = {
+            'email': 'existing@example.com',
+            'email_verified': False,
+        }
+
+        with self.settings(GOOGLE_CLIENT_ID='test-client-id'):
+            response = self.client.post(
+                reverse('google_login_callback'),
+                {'credential': 'valid-token'},
+            )
+
+        self.assertRedirects(response, reverse('home'))
+        self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_user_cannot_create_duplicate_review_for_same_place(self):
         Review.objects.create(place=self.place, user=self.user, rating=4)
