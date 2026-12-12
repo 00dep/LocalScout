@@ -1,12 +1,15 @@
 import os
+import json
+import re
 from io import BytesIO
+from unittest import skipUnless
 from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.contrib.auth.models import User
@@ -242,6 +245,82 @@ class LocalScoutTestSuite(TestCase):
         response = self.client.get(reverse('place_list'), {'q': 'Test Cafe'})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Test Cafe')
+
+    def test_place_search_matches_category_and_location(self):
+        response = self.client.get(reverse('place_list'), {'q': 'Restaurant'})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.place.name)
+
+    @skipUnless(connection.vendor == 'postgresql', 'PostgreSQL trigram search only')
+    def test_place_search_finds_typo_in_name(self):
+        place = Place.objects.create(
+            name='Coffee House',
+            address='Ranaghat',
+            location='Ranaghat',
+            category=self.category,
+            owner=self.user,
+            is_approved=True,
+        )
+
+        response = self.client.get(reverse('place_list'), {'q': 'cofee hous'})
+
+        self.assertContains(response, place.name)
+
+    def test_seo_endpoints_and_public_sitemap(self):
+        pending_place = Place.objects.create(
+            name='Pending Cafe',
+            address='Ranaghat',
+            location='Ranaghat',
+            owner=self.user,
+            is_approved=False,
+        )
+
+        robots = self.client.get(reverse('robots_txt'))
+        sitemap = self.client.get('/sitemap.xml')
+
+        self.assertEqual(robots.status_code, 200)
+        self.assertContains(robots, 'Sitemap: https://localscout.shop/sitemap.xml')
+        self.assertEqual(sitemap.status_code, 200)
+        self.assertContains(sitemap, f'https://localscout.shop/place/{self.place.pk}/')
+        self.assertNotContains(
+            sitemap,
+            f'https://localscout.shop/place/{pending_place.pk}/',
+        )
+
+    def test_public_page_has_canonical_and_place_structured_data(self):
+        response = self.client.get(
+            reverse('place_detail', kwargs={'pk': self.place.pk})
+        )
+
+        self.assertContains(
+            response,
+            f'<link rel="canonical" href="https://localscout.shop/place/{self.place.pk}/">',
+        )
+        self.assertContains(response, '<meta name="robots" content="index,follow">')
+        match = re.search(
+            r'<script type="application/ld\+json">(.*?)</script>',
+            response.content.decode(),
+        )
+        self.assertIsNotNone(match)
+        structured_data = json.loads(match.group(1))
+        self.assertEqual(structured_data['@type'], 'Restaurant')
+        self.assertEqual(structured_data['name'], self.place.name)
+
+    def test_unapproved_place_is_marked_noindex_for_its_owner(self):
+        pending_place = Place.objects.create(
+            name='Pending Cafe',
+            address='Ranaghat',
+            location='Ranaghat',
+            owner=self.user,
+            is_approved=False,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse('place_detail', kwargs={'pk': pending_place.pk})
+        )
+
+        self.assertContains(response, '<meta name="robots" content="noindex,nofollow">')
 
     def test_home_and_places_list_paginate_filtered_results(self):
         for index in range(12):

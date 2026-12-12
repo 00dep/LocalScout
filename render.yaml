@@ -9,6 +9,8 @@ services:
     envVars:
       - key: DJANGO_DEBUG
         value: "False"
+      - key: SITE_URL
+        value: https://localscout.shop
       - key: DJANGO_SECRET
         sync: false
       - key: DJANGO_ALLOWED_HOSTS

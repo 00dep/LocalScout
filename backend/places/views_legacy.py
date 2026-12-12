@@ -27,6 +27,8 @@ from .constants import NADIA_LOCATION_FILTERS
 from .forms import MenuItemForm, UserRegistrationForm, PlaceForm
 from .services.otp_service import generate_otp
 from .services.otp_rate_limit import otp_send_rate_limited
+from .services.place_search import filter_places_by_query
+from .seo import build_place_structured_data
 
 logger = logging.getLogger(__name__)
 OTP_MAX_ATTEMPTS = 5
@@ -40,11 +42,7 @@ def api_search_places(request):
     places = Place.objects.filter(is_approved=True).select_related('category')
 
     if query:
-        places = places.filter(
-            Q(name__icontains=query) |
-            Q(description__icontains=query) |
-            Q(address__icontains=query)
-        )
+        places = filter_places_by_query(places, query)
     if location:
         places = places.filter(location__iexact=location)
 
@@ -341,12 +339,7 @@ def home(request):
     
     query = request.GET.get('q')
     if query:
-        places = places.filter(
-            Q(name__icontains=query) |
-            Q(description__icontains=query) |
-            Q(address__icontains=query) |
-            Q(category__name__icontains=query)
-        )
+        places = filter_places_by_query(places, query)
 
     cat_id = request.GET.get('category')
     if cat_id:
@@ -394,11 +387,7 @@ def place_list(request):
 
     query = request.GET.get("q")
     if query:
-        places = places.filter(
-            Q(name__icontains=query) |
-            Q(description__icontains=query) |
-            Q(address__icontains=query)
-        )
+        places = filter_places_by_query(places, query)
 
     current_category = None
     cat_id = request.GET.get("category")
@@ -442,6 +431,7 @@ def place_detail(request, pk):
     return render(request, "places/place_detail.html", {
         "place": place,
         "gallery_images": place.gallery_images.all(),
+        "place_structured_data": build_place_structured_data(place, request),
         "is_already_rated": is_already_rated,
         "total_ratings_count": total_ratings_count,
         "is_in_wishlist": (

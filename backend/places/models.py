@@ -2,12 +2,22 @@ from decimal import Decimal
 from datetime import timedelta
 from django.utils import timezone
 from django.db import models
+from django.contrib.postgres.indexes import GinIndex
 from django.contrib.auth.models import User
 
 
 class Category(models.Model):
     name = models.CharField(max_length=100)
     image = models.ImageField(upload_to='category_images/', blank=True, null=True)
+
+    class Meta:
+        indexes = [
+            GinIndex(
+                fields=['name'],
+                opclasses=['gin_trgm_ops'],
+                name='places_category_name_trgm',
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -43,6 +53,25 @@ class Place(models.Model):
     
     saved_by = models.ManyToManyField(User, related_name='saved_places', blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            GinIndex(
+                fields=['name'],
+                opclasses=['gin_trgm_ops'],
+                name='places_place_name_trgm',
+            ),
+            GinIndex(
+                fields=['address'],
+                opclasses=['gin_trgm_ops'],
+                name='places_place_address_trgm',
+            ),
+            GinIndex(
+                fields=['location'],
+                opclasses=['gin_trgm_ops'],
+                name='places_place_location_trgm',
+            ),
+        ]
 
     def __str__(self):
         return self.name

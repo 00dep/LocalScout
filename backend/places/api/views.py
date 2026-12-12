@@ -1,8 +1,8 @@
 """API views for the places app."""
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from django.db.models import Q
 from places.models import Place
+from places.services.place_search import filter_places_by_query
 
 @api_view(['GET'])
 def api_search_places(request):
@@ -11,7 +11,7 @@ def api_search_places(request):
     places = Place.objects.filter(is_approved=True).select_related('category')
 
     if query:
-        places = places.filter(Q(name__icontains=query) | Q(description__icontains=query) | Q(address__icontains=query))
+        places = filter_places_by_query(places, query)
     if location:
         places = places.filter(location__iexact=location)
 

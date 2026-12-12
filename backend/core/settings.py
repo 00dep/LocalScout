@@ -18,6 +18,7 @@ if not SECRET_KEY:
 
 # Dynamic DEBUG Configuration
 DEBUG = os.environ.get("DJANGO_DEBUG", "False").strip().lower() == "true"
+SITE_URL = os.environ.get("SITE_URL", "https://localscout.shop").strip().rstrip("/")
 
 CLOUDINARY_URL = os.environ.get("CLOUDINARY_URL", "").strip()
 if not DEBUG and not CLOUDINARY_URL:
@@ -40,6 +41,8 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.postgres',
+    'django.contrib.sitemaps',
     'axes',
     
     # Third-party Apps
@@ -91,6 +94,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'places.context_processors.site_metadata',
             ],
         },
     },

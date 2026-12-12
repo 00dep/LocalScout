@@ -5,6 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}LocalScout - Discover Local Gems{% endblock %}</title>
+    <meta name="description" content="{% block meta_description %}Discover cafes, restaurants, parks, and local places around Nadia with LocalScout.{% endblock %}">
+    <meta name="robots" content="{% block robots %}noindex,nofollow{% endblock %}">
+    <link rel="canonical" href="{{ site_url }}{{ request.path }}">
+    <meta property="og:type" content="{% block og_type %}website{% endblock %}">
+    <meta property="og:title" content="{% block og_title %}LocalScout | Discover Local Places{% endblock %}">
+    <meta property="og:description" content="{% block og_description %}Discover cafes, restaurants, parks, and local places around Nadia with LocalScout.{% endblock %}">
+    {% block structured_data %}{% endblock %}
 
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
