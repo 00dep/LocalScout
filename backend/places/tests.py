@@ -11,6 +11,7 @@ from django.core.management.base import CommandError
 from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase, Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.contrib.auth.models import User
 from PIL import Image
@@ -286,6 +287,14 @@ class LocalScoutTestSuite(TestCase):
             sitemap,
             f'https://localscout.shop/place/{pending_place.pk}/',
         )
+
+    def test_health_check_does_not_query_database(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/health/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'ok')
+        self.assertEqual(len(queries), 0)
 
     def test_public_page_has_canonical_and_place_structured_data(self):
         response = self.client.get(

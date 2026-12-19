@@ -16,6 +16,7 @@ Connect the repository to Render and create a Blueprint from `render.yaml`. Set 
 The build command installs dependencies and collects static files. The start command applies migrations before starting Gunicorn. Add the custom domain in Render, then configure the DNS records Render provides at your domain registrar. Do not remove unrelated DNS or email records.
 
 Render's free web service can sleep when idle, and its filesystem is temporary. The app uses external PostgreSQL and Cloudinary storage to avoid losing database records and uploaded images. Free-tier services have usage limits and are best suited to demos and hobby projects.
+The Render health check uses `/health/`, which does not query PostgreSQL. This lets Neon suspend its compute after inactivity instead of keeping it awake through frequent health checks.
 
 The deployed database starts empty. Existing records in the local SQLite database and files in local `backend/media` are not copied automatically.
 
